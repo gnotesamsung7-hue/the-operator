@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Operator - QR card</title>
+<style>
+@font-face{font-family:Chakra;src:url(fonts/chakra-petch-latin-700-normal.woff2) format('woff2');font-weight:700}
+@font-face{font-family:Plex;src:url(fonts/ibm-plex-sans-latin-400-normal.woff2) format('woff2');font-weight:400}
+@page{size:A6;margin:0}
+*{box-sizing:border-box}
+body{margin:0;background:#dfe9e2;font:14px/1.4 Plex,sans-serif;color:#0c1a11}
+.card{width:105mm;height:148mm;margin:16px auto;background:#fff;border-radius:6mm;padding:9mm 8mm;display:grid;justify-items:center;align-content:start;gap:3mm;text-align:center;border-top:6mm solid #00c853}
+h1{font:700 26px/1 Chakra,sans-serif;letter-spacing:.06em;margin:0}
+canvas.p{width:22mm;height:22mm;image-rendering:pixelated}
+canvas.q{width:58mm;height:58mm;image-rendering:pixelated}
+.v{font:700 13px Chakra,sans-serif;color:#04702e}
+.u{font-size:9px;color:#4b6152;overflow-wrap:anywhere}
+.back{display:block;text-align:center;margin:8px;font:700 15px Chakra,sans-serif;color:#04702e}
+@media print{body{background:#fff}.card{margin:0;border-radius:0}.back{display:none}}
+</style>
+</head>
+<body>
+<a class="back" href="index.html">Back to the app</a>
+<div class="card">
+  <canvas class="p" id="pc" aria-hidden="true"></canvas>
+  <h1>THE OPERATOR</h1>
+  <div class="v" id="ver"></div>
+  <canvas class="q" id="qr" aria-label="QR code to download the app"></canvas>
+  <div>Scan to download the latest version for Android.</div>
+  <div class="u" id="url"></div>
+</div>
+<script src="version.js"></script>
+<script src="sprites.js"></script>
+<script src="lib/qrcode.js"></script>
+<script>
+{
+  const URL_APK = 'https://github.com/gnotesamsung7-hue/the-operator/releases/latest/download/the-operator.apk';
+  document.getElementById('ver').textContent = 'Version ' + OP_VERSION;
+  document.getElementById('url').textContent = URL_APK;
+  opDrawSprite(document.getElementById('pc'), OP_GUIDE.happy[0], 1);
+  const q = qrcode(0, 'M'); q.addData(URL_APK); q.make();
+  const n = q.getModuleCount(), m = 4, sc = 8, cv = document.getElementById('qr');
+  cv.width = cv.height = (n + m * 2) * sc;
+  const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) x.fillRect((c + m) * sc, (r + m) * sc, sc, sc);
+}
+</script>
+</body>
+</html>

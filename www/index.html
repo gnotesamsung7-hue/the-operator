@@ -1,0 +1,913 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#050a07">
+<title>The Operator</title>
+<link rel="icon" href="icon.png">
+<script>
+// Set the theme before the first paint so it never flashes.
+(function(){var t='system';try{t=JSON.parse(localStorage.getItem('op.theme'))||'system'}catch(e){}
+if(t==='system')t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t;})();
+</script>
+<style>
+/* Palette (60/30/10): dark = night console, light = daylight lab. Same accent green in both.
+   Fonts: Chakra Petch (display, HUD) + IBM Plex Sans (body), bundled for offline use. */
+@font-face{font-family:Chakra;src:url(fonts/chakra-petch-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
+@font-face{font-family:Chakra;src:url(fonts/chakra-petch-latin-700-normal.woff2) format('woff2');font-weight:700;font-display:swap}
+@font-face{font-family:Plex;src:url(fonts/ibm-plex-sans-latin-400-normal.woff2) format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:Plex;src:url(fonts/ibm-plex-sans-latin-600-normal.woff2) format('woff2');font-weight:600;font-display:swap}
+:root,:root[data-theme=dark]{color-scheme:dark;--bg:#050a07;--surface:#0e1a12;--surface2:#13251a;--line:#24452f;--ink:#d8f7e2;--mute:#8fb59a;--accent:#00c853;--accentInk:#02130a;--accentText:#3dff8a;--err:#ff6b78;--warn:#ffcf5a;--sky1:#050a07;--sky2:#0a1d10;--glass:rgba(14,26,18,.86)}
+:root[data-theme=light]{color-scheme:light;--bg:#eef5ef;--surface:#ffffff;--surface2:#f3f9f4;--line:#c9ddce;--ink:#0c1a11;--mute:#4b6152;--accent:#00c853;--accentInk:#02130a;--accentText:#04702e;--err:#c0243a;--warn:#8a5d00;--sky1:#f6fbf7;--sky2:#d6ecdc;--glass:rgba(255,255,255,.88)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Plex,system-ui,sans-serif;overflow:hidden}
+h1,h2,h3,.hud{font-family:Chakra,Plex,sans-serif;letter-spacing:.02em}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<!-- Infinite background: one canvas behind everything -->
+<style>
+#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;display:block}
+body.fx-off #bg{display:none}
+#dim{position:fixed;inset:0;z-index:0;pointer-events:none;background:linear-gradient(180deg,transparent 0,color-mix(in srgb,var(--bg) 45%,transparent) 100%)}
+</style>
+<canvas id="bg" aria-hidden="true"></canvas><div id="dim"></div>
+
+<!-- Boot sequence -->
+<style>
+#boot{position:fixed;inset:0;z-index:50;background:var(--bg);display:grid;place-items:center;padding:24px;cursor:pointer;overflow:hidden}
+#boot::before{content:"";position:absolute;inset:-50% 0 auto;height:200%;background:linear-gradient(180deg,transparent 0 46%,color-mix(in srgb,var(--accent) 22%,transparent) 50%,transparent 54% 100%);animation:sweep 1.6s linear 1}
+#boot::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0 3px,color-mix(in srgb,var(--accent) 7%,transparent) 3px 4px);pointer-events:none}
+body.fx-lite #boot::before{display:none}
+@keyframes sweep{from{transform:translateY(-50%)}to{transform:translateY(25%)}}
+.bootbox{position:relative;z-index:1;width:min(340px,100%)}
+#bootTitle{font:700 34px/1.05 Chakra,sans-serif;color:var(--accentText);letter-spacing:.06em;margin:0 0 16px;white-space:nowrap}
+#bootLines{font:600 14px/1.7 Chakra,monospace;color:var(--mute);min-height:72px;margin:0}
+#bootLines b{color:var(--accentText);font-weight:700}
+.bootbar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:16px 0 8px}
+.bootbar i{display:block;height:100%;width:0;background:var(--accent);box-shadow:0 0 12px var(--accent)}
+.bootfoot{display:flex;justify-content:space-between;font:600 13px Chakra,sans-serif;color:var(--mute)}
+#boot.out{opacity:0;transition:opacity .35s}
+</style>
+<div id="boot" role="presentation">
+  <div class="bootbox">
+    <canvas id="bootPatch" width="32" height="32" aria-hidden="true" style="width:96px;height:96px;image-rendering:pixelated;display:block;margin:0 0 16px"></canvas>
+    <h1 id="bootTitle">THE OPERATOR</h1>
+    <p id="bootLines"></p>
+    <div class="bootbar"><i id="bootBar"></i></div>
+    <div class="bootfoot"><span id="bootVer">v1.0.0</span><span>Tap to skip</span></div>
+  </div>
+</div>
+
+<!-- App shell: top bar, screens, bottom tabs -->
+<style>
+#app{position:relative;z-index:1;height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.top{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top,0px)) 16px 8px;background:var(--glass);border-bottom:1px solid var(--line);backdrop-filter:blur(6px)}
+.top canvas{width:32px;height:32px;image-rendering:pixelated;border-radius:8px;background:var(--surface2);border:1px solid var(--line)}
+.brand{display:flex;flex-direction:column;line-height:1.1}
+.brand b{font:700 18px Chakra,sans-serif;letter-spacing:.04em}
+.brand small{font:600 12px Chakra,sans-serif;color:var(--mute)}
+.pill{margin-left:auto;display:flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;border:1px solid var(--line);font:600 13px Chakra,sans-serif;color:var(--mute);background:var(--surface);white-space:nowrap}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--mute)}
+.pill.on{color:var(--accentText);border-color:var(--accent)}.pill.on i{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+.pill.bad{color:var(--err);border-color:var(--err)}.pill.bad i{background:var(--err)}
+main{overflow-y:auto;overscroll-behavior:contain;padding:16px 16px 24px}
+.screen{display:none;max-width:560px;margin:0 auto}
+.screen.on{display:grid;gap:16px;animation:in .22s ease-out}
+@keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);background:var(--glass);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px);backdrop-filter:blur(6px)}
+.tabs button{border:0;background:none;min-height:60px;display:grid;justify-items:center;align-content:center;gap:2px;font:600 13px Chakra,sans-serif;color:var(--mute);cursor:pointer;position:relative}
+.tabs button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2}
+.tabs button[aria-current=page]{color:var(--accentText)}
+.tabs button[aria-current=page]::before{content:"";position:absolute;top:0;left:30%;right:30%;height:3px;border-radius:0 0 3px 3px;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.tabs .count{position:absolute;top:8px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--accentInk);font-size:11px;line-height:18px}
+.card{background:var(--glass);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h2{font-size:20px;margin:0 0 8px}
+.lbl{display:block;font:600 14px Chakra,sans-serif;color:var(--mute);margin:0 0 8px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.input{flex:1 1 160px;min-height:48px;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:0 12px;font-size:16px}
+.input:focus{border-color:var(--accent)}
+.btn{min-height:48px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font:600 15px Chakra,sans-serif;cursor:pointer;white-space:nowrap}
+.btn:active{transform:translateY(1px)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accentInk);box-shadow:0 0 18px color-mix(in srgb,var(--accent) 45%,transparent)}
+.btn.big{width:100%;min-height:56px;font-size:18px;letter-spacing:.06em}
+.btn.small{min-height:40px;font-size:14px;padding:0 12px}
+.btn.ghost{background:transparent}
+.btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.seg button{flex:1;min-height:44px;border:0;background:none;font:600 15px Chakra,sans-serif;cursor:pointer;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--accentInk)}
+.switch{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer;user-select:none}
+.switch input{appearance:none;width:44px;height:26px;border-radius:13px;background:var(--line);position:relative;cursor:pointer;margin:0;flex:none}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--ink);transition:transform .15s}
+.switch input:checked{background:var(--accent)}.switch input:checked::after{transform:translateX(18px);background:var(--accentInk)}
+.note{font-size:14px;color:var(--mute);margin:8px 0 0}
+.toast{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:40;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:15px;max-width:calc(100% - 32px);opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.on{opacity:1}
+</style>
+<div id="app">
+  <header class="top">
+    <canvas id="meAv" width="12" height="12" aria-label="Your avatar"></canvas>
+    <div class="brand"><b>THE OPERATOR</b><small id="topVer">v1.0.0</small></div>
+    <div class="pill" id="pill"><i></i><span id="pillTxt">Not linked</span></div>
+  </header>
+  <main id="main">
+
+<!-- SEND: hologram + operator, then the link form -->
+<style>
+.stage{position:relative;height:216px;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:radial-gradient(120% 90% at 50% 100%,color-mix(in srgb,var(--accent) 14%,var(--surface)) 0,var(--glass) 70%)}
+#holo{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+.opbox{position:absolute;left:12px;bottom:12px;right:12px;display:flex;align-items:flex-end;gap:8px;pointer-events:none}
+#patchBtn{pointer-events:auto;border:0;background:none;padding:0;cursor:pointer;flex:none;min-width:44px;min-height:44px}
+#opCv{display:block;width:96px;height:96px;image-rendering:pixelated;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--accent) 50%,transparent))}
+.bubble{transition:opacity .25s}.bubble.shut{opacity:0}
+body.no-patch #patchBtn,body.no-patch .bubble{display:none}
+body.no-bubbles .bubble{display:none}
+body.fx-off #opCv{width:64px;height:64px;filter:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.bubble{background:var(--surface);border:1px solid var(--accent);border-radius:12px 12px 12px 2px;padding:8px 12px;font-size:14px;line-height:1.35;max-width:230px;margin-bottom:40px;box-shadow:0 0 14px color-mix(in srgb,var(--accent) 25%,transparent)}
+.bubble b{font-family:Chakra,sans-serif;color:var(--accentText);display:block;font-size:12px;letter-spacing:.06em}
+.banner{display:flex;align-items:center;gap:12px;justify-content:space-between;border:1px solid var(--warn);color:var(--ink);background:color-mix(in srgb,var(--warn) 12%,var(--surface));border-radius:12px;padding:8px 8px 8px 16px;font-size:15px}
+.banner[hidden]{display:none}
+.subsrow{display:none}.subsrow.on{display:flex}
+#qualRow.hide{display:none}
+</style>
+<section class="screen on" id="s-send" aria-label="Send">
+  <div class="stage">
+    <canvas id="holo" aria-label="Rotating hologram of The Operator emblem. Drag to turn, pinch to zoom."></canvas>
+    <div class="opbox"><button type="button" id="patchBtn" aria-label="Patch, your guide. Tap for a tip."><canvas id="opCv" width="32" height="32" aria-hidden="true"></canvas></button><div class="bubble" id="bubble" aria-hidden="true"><b>PATCH</b><span id="say">Ready.</span></div></div>
+    <span class="sr" id="sayLive" role="status" aria-live="polite"></span>
+  </div>
+  <div class="banner" id="nolink" hidden><span>Link your PC first.</span><button class="btn small" data-go="link">Link PC</button></div>
+  <div class="card">
+    <label class="lbl" for="url">YouTube link</label>
+    <div class="row"><input class="input" id="url" type="url" inputmode="url" placeholder="https://youtu.be/..." autocomplete="off"><button class="btn" id="pasteBtn" type="button">Paste</button></div>
+    <div style="height:16px"></div>
+    <span class="lbl">Save as</span>
+    <div class="seg" id="kindSeg"><button type="button" data-v="video" aria-pressed="true">Video (MP4)</button><button type="button" data-v="audio" aria-pressed="false">Audio (MP3)</button></div>
+    <div id="qualRow"><div style="height:16px"></div><span class="lbl">Quality</span>
+      <div class="seg" id="qualSeg"><button type="button" data-v="Best" aria-pressed="true">Best</button><button type="button" data-v="1080p" aria-pressed="false">1080p</button><button type="button" data-v="720p" aria-pressed="false">720p</button></div></div>
+    <div style="height:8px"></div>
+    <label class="switch"><input type="checkbox" id="optList"> Whole playlist</label>
+    <label class="switch"><input type="checkbox" id="optSubs"> Subtitles</label>
+    <div class="row subsrow" id="subsRow"><label class="lbl" for="lang" style="margin:0">Language</label><input class="input" id="lang" value="en" style="flex:0 1 140px;min-height:40px"><span class="note" style="margin:0">e.g. en or en, fil</span></div>
+    <div style="height:16px"></div>
+    <button class="btn primary big" id="sendBtn" type="button">SEND TO PC</button>
+  </div>
+</section>
+
+<!-- QUEUE -->
+<style>
+.qhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.qhead h2{margin:0;font-size:24px}
+#jobs{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.job{display:grid;grid-template-columns:48px minmax(0,1fr);gap:12px;background:var(--glass);border:1px solid var(--line);border-radius:12px;padding:12px}
+.job.st-running{border-color:var(--accent);box-shadow:0 0 14px color-mix(in srgb,var(--accent) 20%,transparent)}
+.job.st-error{border-color:var(--err)}
+.job canvas{width:48px;height:48px;image-rendering:pixelated;border-radius:8px;background:var(--surface2);padding:4px}
+.jt{font-weight:600;overflow-wrap:anywhere;line-height:1.3}
+.jm{font-size:14px;color:var(--mute);margin-top:2px}
+.st-error .jm{color:var(--err)}.st-done .jm{color:var(--accentText)}
+.jbar{height:6px;border-radius:3px;background:var(--line);margin-top:8px;overflow:hidden}
+.jbar i{display:block;height:100%;background:var(--accent)}
+.ja{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.empty{text-align:center;color:var(--mute);padding:24px 16px;display:grid;justify-items:center;gap:8px}
+.empty canvas{width:128px;height:128px;image-rendering:pixelated}
+</style>
+<section class="screen" id="s-queue" aria-label="Queue">
+  <div class="qhead"><h2>Queue</h2><button class="btn small ghost" id="clearBtn" type="button">Clear finished</button></div>
+  <ul id="jobs"></ul>
+</section>
+
+<!-- LINK -->
+<style>
+.linkstate{display:flex;gap:12px;align-items:center}
+.linkstate .dot{width:16px;height:16px;border-radius:50%;background:var(--mute);flex:none}
+.linkstate.on .dot{background:var(--accent);box-shadow:0 0 12px var(--accent)}
+.linkstate.bad .dot{background:var(--err)}
+.linkstate h2{margin:0}
+.scanbox{position:relative;border-radius:12px;overflow:hidden;background:#000;aspect-ratio:1/1;max-height:360px;margin-top:16px}
+.scanbox video{width:100%;height:100%;object-fit:cover;display:block}
+.scanbox::after{content:"";position:absolute;inset:18%;border:3px solid var(--accent);border-radius:12px;box-shadow:0 0 0 999px rgba(0,0,0,.35),0 0 18px var(--accent)}
+ol.steps{margin:8px 0 0;padding-left:20px}ol.steps li{margin:4px 0}
+.fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:8px}
+@media(max-width:380px){.fields{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="screen" id="s-link" aria-label="Link">
+  <div class="card"><div class="linkstate" id="linkState"><span class="dot"></span><div><h2 id="linkHead">Not linked</h2><div class="note" style="margin:0" id="linkSub">Pair this phone with The Operator on your PC.</div></div></div></div>
+  <div class="card">
+    <h2>Scan PC code</h2>
+    <ol class="steps note"><li>On the PC, open The Operator and tick <b>Phone link</b>.</li><li>Click <b>Show pairing QR</b>.</li><li>Tap <b>Scan PC code</b> here and point the camera at it.</li></ol>
+    <div style="height:16px"></div>
+    <button class="btn primary big" id="scanBtn" type="button">SCAN PC CODE</button>
+    <div class="scanbox" id="scanBox" hidden><video id="scanVid" playsinline muted></video></div>
+    <p class="note" id="scanMsg" role="status"></p>
+  </div>
+  <div class="card">
+    <h2>Or type it in</h2>
+    <div class="fields"><div><label class="lbl" for="ip">PC address</label><input class="input" id="ip" inputmode="decimal" placeholder="192.168.1.23" autocomplete="off" style="width:100%"></div>
+    <div><label class="lbl" for="code">Code</label><input class="input" id="code" inputmode="numeric" maxlength="6" placeholder="6 digits" autocomplete="off" style="width:100%"></div></div>
+    <div style="height:16px"></div>
+    <div class="row"><button class="btn primary" id="connectBtn" type="button">Connect</button><button class="btn ghost" id="forgetBtn" type="button">Forget this PC</button></div>
+    <p class="note">Phone and PC must be on the same Wi-Fi.</p>
+  </div>
+</section>
+
+<!-- SETTINGS -->
+<style>
+.avgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.avgrid button{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 4px;display:grid;justify-items:center;gap:4px;font:600 12px Chakra,sans-serif;color:var(--mute);cursor:pointer;min-height:44px}
+.avgrid button[aria-pressed=true]{border-color:var(--accent);color:var(--accentText);box-shadow:0 0 12px color-mix(in srgb,var(--accent) 35%,transparent)}
+.avgrid canvas{width:40px;height:40px;image-rendering:pixelated}
+.share{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:center}
+.qrtile{background:#fff;padding:8px;border-radius:8px;line-height:0}
+.qrtile canvas{width:132px;height:132px;image-rendering:pixelated}
+@media(max-width:380px){.share{grid-template-columns:minmax(0,1fr)}.qrtile{justify-self:start}}
+input[type=range]{width:100%;accent-color:var(--accent);height:32px}
+.set{display:grid;gap:8px}
+</style>
+<section class="screen" id="s-settings" aria-label="Settings">
+  <div class="card set"><h2>Look</h2>
+    <span class="lbl">Theme</span><div class="seg" id="themeSeg"><button type="button" data-v="system">System</button><button type="button" data-v="light">Light</button><button type="button" data-v="dark">Dark</button></div>
+    <span class="lbl" style="margin-top:8px">Effects</span><div class="seg" id="fxSeg"><button type="button" data-v="full">Full</button><button type="button" data-v="lite">Lite</button><button type="button" data-v="off">Off</button></div>
+    <p class="note" style="margin:0">Lite keeps things calm. Off is plain and saves battery.</p>
+  </div>
+  <div class="card set"><h2>Sound</h2>
+    <label class="switch"><input type="checkbox" id="muteChk"> Mute sounds</label>
+    <label class="lbl" for="vol" style="margin:0">Volume</label><input type="range" id="vol" min="0" max="100" step="5">
+  </div>
+  <div class="card set"><h2>Patch, your guide</h2>
+    <label class="switch"><input type="checkbox" id="patchChk"> Show Patch</label>
+    <label class="switch"><input type="checkbox" id="bubbleChk"> Speech bubbles</label>
+  </div>
+  <div class="card set"><h2>Your avatar</h2><div class="avgrid" id="avGrid"></div></div>
+  <div class="card"><h2>Share this app</h2>
+    <div class="share"><div class="qrtile"><canvas id="appQr" width="33" height="33" aria-label="QR code for the latest app download"></canvas></div>
+    <div><p class="note" style="margin:0 0 8px">Scan to download the latest version.</p>
+    <div class="row"><button class="btn small" id="copyBtn" type="button">Copy link</button><button class="btn small ghost" id="cardBtn" type="button">Printable card</button></div></div></div>
+  </div>
+  <div class="card set"><h2>About</h2>
+    <p class="note" style="margin:0" id="aboutVer"></p>
+    <div class="row"><button class="btn small" id="replayBtn" type="button">Replay intro</button></div>
+    <p class="note" style="margin:0">Only save videos you own or have permission to keep.</p>
+  </div>
+</section>
+
+  </main>
+  <nav class="tabs" aria-label="Screens">
+    <button type="button" data-go="send" aria-current="page"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-6z"/></svg>Send</button>
+    <button type="button" data-go="queue"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Queue<span class="count" id="qCount" hidden>0</span></button>
+    <button type="button" data-go="link"><svg viewBox="0 0 24 24"><path d="M3 9a13 13 0 0 1 18 0M6 13a8 8 0 0 1 12 0M9.5 16.5a3 3 0 0 1 5 0"/><circle cx="12" cy="20" r="1"/></svg>Link</button>
+    <button type="button" data-go="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Settings</button>
+  </nav>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<!-- Cursor HUD -->
+<style>
+#reticle{position:fixed;left:0;top:0;width:28px;height:28px;margin:-14px 0 0 -14px;z-index:60;pointer-events:none;border:1.5px solid var(--accent);border-radius:50%;box-shadow:0 0 10px var(--accent);display:none}
+#reticle::before,#reticle::after{content:"";position:absolute;background:var(--accent)}
+#reticle::before{left:50%;top:-6px;bottom:-6px;width:1.5px;margin-left:-.75px}
+#reticle::after{top:50%;left:-6px;right:-6px;height:1.5px;margin-top:-.75px}
+.trail{position:fixed;left:0;top:0;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--accent);z-index:59;pointer-events:none;display:none}
+body.hud-mouse,body.hud-mouse button,body.hud-mouse canvas{cursor:none}
+body.hud-mouse input,body.hud-mouse textarea{cursor:text}
+body.hud-mouse #reticle{display:block}
+body.hud-mouse.fx-full .trail{display:block}
+#lock{position:fixed;z-index:58;pointer-events:none;display:none;border:2px solid var(--accent);border-radius:4px;transition:all .12s;--c:10px;-webkit-mask:conic-gradient(at var(--c) var(--c),#0000 75%,#000 0) 0 0/calc(100% - var(--c)) calc(100% - var(--c));mask:conic-gradient(at var(--c) var(--c),#0000 75%,#000 0) 0 0/calc(100% - var(--c)) calc(100% - var(--c))}
+.ripple{position:fixed;z-index:61;pointer-events:none;width:56px;height:56px;margin:-28px 0 0 -28px;border:2px solid var(--accent);border-radius:50%;animation:rip .45s ease-out forwards}
+.ripple::after{content:"";position:absolute;inset:14px;border:2px solid var(--accent);border-radius:3px;animation:brk .45s ease-out forwards}
+@keyframes rip{from{transform:scale(.3);opacity:.9}to{transform:scale(1.2);opacity:0}}
+@keyframes brk{from{transform:rotate(0)}to{transform:rotate(45deg)}}
+body.fx-off .ripple{display:none}
+</style>
+<div id="reticle"></div><div class="trail"></div><div class="trail"></div><div class="trail"></div><div id="lock"></div>
+
+<script src="version.js"></script>
+<script src="sprites.js"></script>
+<script src="lib/qrcode.js"></script>
+<script>
+{
+const VERSION = OP_VERSION;
+const APK_URL = 'https://github.com/gnotesamsung7-hue/the-operator/releases/latest/download/the-operator.apk';
+const PORT = 8737;
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('op.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('op.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const S = {
+  theme: store.get('theme', 'system'), fx: store.get('fx', reduceMotion ? 'lite' : 'full'),
+  vol: store.get('vol', 50), mute: store.get('mute', false), avatar: store.get('avatar', 0),
+  link: store.get('link', null), kind: store.get('kind', 'video'), quality: store.get('quality', 'Best'),
+  playlist: false, subs: store.get('subs', false), lang: store.get('lang', 'en'),
+  patch: store.get('patch', true), bubbles: store.get('bubbles', true)
+};
+const Native = window.OperatorNative || null;
+
+// ---------- small helpers ----------
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
+function setPressed(seg, v) { $$(seg + ' button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v))); }
+
+// ---------- theme + FX ----------
+function applyTheme() {
+  const t = S.theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : S.theme;
+  document.documentElement.dataset.theme = t;
+  document.querySelector('meta[name=theme-color]').content = t === 'light' ? '#eef5ef' : '#050a07';
+  setPressed('#themeSeg', S.theme);
+  if (window.drawBgOnce) drawBgOnce();
+}
+function applyFx() {
+  document.body.classList.remove('fx-full', 'fx-lite', 'fx-off');
+  document.body.classList.add('fx-' + S.fx);
+  setPressed('#fxSeg', S.fx);
+  if (window.drawBgOnce) drawBgOnce();
+}
+
+// ---------- sound (Web Audio, made on the fly) ----------
+let ac = null, master = null;
+function audio() {
+  if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); master = ac.createGain(); master.connect(ac.destination); } catch (e) { return null; } }
+  if (ac.state === 'suspended') ac.resume();
+  master.gain.value = S.mute ? 0 : (S.vol / 100) * 0.3;
+  return ac;
+}
+function tone(f1, f2, dur, type, vol, delay) {
+  const a = audio(); if (!a || S.mute || S.vol === 0) return;
+  const t = a.currentTime + (delay || 0), o = a.createOscillator(), g = a.createGain();
+  o.type = type || 'sine'; o.frequency.setValueAtTime(f1, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol || 0.5, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.02);
+}
+const sfx = {
+  blip() { tone(880, 1320, 0.07, 'square', 0.18); },
+  tick() { tone(1800, null, 0.025, 'square', 0.06); },
+  chime() { tone(660, null, 0.18, 'sine', 0.4); tone(990, null, 0.22, 'sine', 0.35, 0.09); tone(1320, null, 0.3, 'sine', 0.3, 0.18); },
+  buzz() { tone(140, 110, 0.25, 'sawtooth', 0.3); },
+  whoosh() { tone(300, 1200, 0.16, 'triangle', 0.12); },
+  hum() { tone(55, 110, 0.9, 'sawtooth', 0.12); tone(220, 880, 0.6, 'sine', 0.15, 0.25); }
+};
+
+// ---------- boot sequence ----------
+let booted = false;
+function boot() {
+  const el = $('#boot');
+  if (S.fx === 'off') { el.remove(); booted = true; afterBoot(); return; }
+  const full = store.get('seenBoot', '') !== VERSION;
+  const dur = full ? 2800 : 1000;
+  const lines = full
+    ? ['OPENING HARD LINE', 'LOADING CONSTRUCT', 'CALIBRATING DOWNLINK', 'OPERATOR ONLINE']
+    : ['OPERATOR ONLINE'];
+  $('#bootVer').textContent = 'v' + VERSION;
+  const title = 'THE OPERATOR', glyphs = '01<>/\\|=+*#%ABCDEF';
+  const t0 = performance.now();
+  let done = false;
+  function finish() {
+    if (done) return; done = true;
+    store.set('seenBoot', VERSION);
+    el.classList.add('out'); setTimeout(() => el.remove(), 360);
+    booted = true; afterBoot();
+  }
+  function frame(now) {
+    if (done) return;
+    const p = Math.min(1, (now - t0) / dur);
+    const lock = Math.floor(p * 1.6 * title.length);
+    $('#bootTitle').textContent = [...title].map((c, i) => c === ' ' || i < lock ? c : glyphs[(Math.random() * glyphs.length) | 0]).join('');
+    const shown = Math.min(lines.length, Math.floor(p * (lines.length + 0.6)));
+    $('#bootLines').innerHTML = lines.slice(0, shown).map(l => esc(l) + '... <b>OK</b>').join('<br>');
+    $('#bootBar').style.width = (p * 100) + '%';
+    const rows = OP_GUIDE[p < 0.85 ? 'idle' : 'happy'][0], shownRows = Math.ceil(Math.min(1, p * 1.4) * 32);
+    opDrawSprite($('#bootPatch'), rows.map((r, i) => i < shownRows ? r : '.'.repeat(32)), 1);
+    if (p >= 1) setTimeout(finish, 180); else requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  el.addEventListener('pointerdown', () => { sfx.hum(); finish(); });
+  addEventListener('keydown', function k() { removeEventListener('keydown', k); finish(); });
+}
+
+// ---------- pixel avatars ----------
+function drawMe() { opDrawSprite($('#meAv'), OP_AVATARS[S.avatar].px, 4); }
+function buildAvatars() {
+  $('#avGrid').innerHTML = OP_AVATARS.map((a, i) => `<button type="button" data-av="${i}" aria-pressed="${i === S.avatar}"><canvas></canvas>${esc(a.name)}</button>`).join('');
+  $$('#avGrid button').forEach((b, i) => opDrawSprite(b.querySelector('canvas'), OP_AVATARS[i].px, 4));
+}
+
+// Patch, the guide character. Moods follow real events; the bubble closes itself.
+let mood = 'idle', moodUntil = 0, frameN = 0, talkUntil = 0, bubbleT = null, lastSaid = '';
+const TIPS = ['Share a link from the YouTube app straight to me.', 'MP3 saves the sound only. Handy for music.', 'Tick Whole playlist to grab every video in a list.', 'Done downloads wait in Queue. Tap Save to phone.', 'Effects too much? Settings, Effects, Lite or Off.'];
+let tipN = 0;
+function say(m, text, hold) {
+  mood = m;
+  if (hold) moodUntil = Date.now() + hold;
+  if (text !== lastSaid) {
+    lastSaid = text;
+    $('#say').textContent = text; $('#sayLive').textContent = text;
+    talkUntil = Date.now() + 1200;
+    const bub = $('#bubble'); bub.classList.remove('shut');
+    clearTimeout(bubbleT); bubbleT = setTimeout(() => bub.classList.add('shut'), 6000);
+  }
+  drawOp();
+}
+function drawOp() {
+  let m = mood;
+  if (Date.now() < talkUntil && (m === 'idle' || m === 'happy')) m = 'talk';
+  const frames = OP_GUIDE[m] || OP_GUIDE.idle;
+  let f = 0;
+  if (S.fx === 'full') {
+    if (m === 'idle') f = frameN % 24 === 0 ? 2 : (Math.floor(frameN / 4) % 2);
+    else f = frameN % frames.length;
+  }
+  opDrawSprite($('#opCv'), frames[Math.min(f, frames.length - 1)], 1);
+}
+function applyPatch() {
+  document.body.classList.toggle('no-patch', !S.patch);
+  document.body.classList.toggle('no-bubbles', !S.bubbles);
+  $('#patchChk').checked = S.patch; $('#bubbleChk').checked = S.bubbles;
+}
+setInterval(() => { frameN++; if (!document.hidden && S.patch) drawOp(); }, 250);
+
+// ---------- screens ----------
+let screen = 'send';
+function go(name) {
+  if (!document.getElementById('s-' + name)) return;
+  if (name !== screen) sfx.whoosh();
+  screen = name;
+  $$('.screen').forEach(s => s.classList.toggle('on', s.id === 's-' + name));
+  $$('.tabs button').forEach(b => { if (b.dataset.go === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  $('#main').scrollTop = 0;
+  if (name !== 'link') stopScan();
+}
+window.opBack = function () { if (screen !== 'send') { go('send'); return 'handled'; } return 'exit'; };
+
+// ---------- link to the PC ----------
+let linkState = 'none', jobs = [], lastJson = '', prevStatus = {}, pollT = null;
+function base() { return 'http://' + S.link.ip + ':' + S.link.port; }
+async function api(path, opt) {
+  opt = opt || {};
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), opt.timeout || 6000);
+  try {
+    const headers = { 'X-Op-Code': S.link.code };
+    if (opt.body) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    const r = await fetch(base() + path, { method: opt.method || 'GET', headers, body: opt.body, signal: ctl.signal, cache: 'no-store' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.error || ('Error ' + r.status)); e.status = r.status; throw e; }
+    return j;
+  } finally { clearTimeout(t); }
+}
+function setLink(st, sub) {
+  linkState = st;
+  const pill = $('#pill'), ls = $('#linkState');
+  pill.className = 'pill' + (st === 'online' ? ' on' : (st === 'offline' || st === 'badcode') ? ' bad' : '');
+  const words = { none: 'Not linked', checking: 'Linking...', online: 'Linked', offline: 'PC offline', badcode: 'Wrong code' };
+  $('#pillTxt').textContent = words[st];
+  ls.className = 'linkstate' + (st === 'online' ? ' on' : (st === 'offline' || st === 'badcode') ? ' bad' : '');
+  $('#linkHead').textContent = st === 'online' ? 'Linked to your PC' : words[st];
+  $('#linkSub').textContent = sub || (S.link ? 'PC ' + S.link.ip + ', code ' + S.link.code.replace(/\d(?=\d{2})/g, '•') : 'Pair this phone with The Operator on your PC.');
+  $('#nolink').hidden = st === 'online';
+  $('#sendBtn').disabled = st !== 'online';
+  if (S.link) { $('#ip').value = S.link.ip; $('#code').value = S.link.code; }
+  idleMood();
+}
+function idleMood() {
+  if (Date.now() < moodUntil) return;
+  const run = jobs.find(j => j.status === 'running');
+  if (linkState === 'none') say('sleep', 'Link me to your PC first.');
+  else if (linkState === 'offline') say('sleep', "Can't reach your PC. Phone link on?");
+  else if (linkState === 'badcode') say('oops', 'Wrong code. Check it on the PC.');
+  else if (linkState === 'checking') say('think', 'Dialing your PC...');
+  else if (run) say('think', run.message || 'Downloading...');
+  else say('idle', 'Ready. Paste or share a link.');
+}
+async function connect(ip, port, code, quiet) {
+  S.link = { ip: ip, port: port || PORT, code: code };
+  setLink('checking');
+  try {
+    await api('/api/ping', { timeout: 5000 });
+    store.set('link', S.link);
+    setLink('online');
+    if (!quiet) { sfx.chime(); say('happy', 'Linked. Send me a link.', 3500); toast('Linked to your PC'); }
+    poll(true);
+    return true;
+  } catch (e) {
+    if (e.status === 401) { setLink('badcode'); if (!quiet) sfx.buzz(); }
+    else { setLink('offline'); if (!quiet) { sfx.buzz(); toast("Can't reach the PC. Same Wi-Fi? Phone link on?"); } }
+    store.set('link', S.link);
+    return false;
+  }
+}
+async function poll(now) {
+  clearTimeout(pollT);
+  if (!S.link) return;
+  if (!now && document.hidden) { pollT = setTimeout(poll, 3000); return; }
+  try {
+    const j = await api('/api/jobs', { timeout: 5000 });
+    if (linkState !== 'online') setLink('online');
+    jobs = j.jobs || [];
+    notice();
+    renderJobs();
+  } catch (e) {
+    setLink(e.status === 401 ? 'badcode' : 'offline');
+  }
+  idleMood();
+  pollT = setTimeout(poll, linkState === 'online' ? 1500 : 5000);
+}
+function notice() {
+  jobs.forEach(j => {
+    const was = prevStatus[j.id];
+    if (was && was !== j.status) {
+      if (j.status === 'done') { sfx.chime(); say('happy', 'Done! Save it from Queue.', 5000); toast('Done: ' + (j.title || 'your download')); }
+      if (j.status === 'error') { sfx.buzz(); say('oops', 'That one failed. See Queue.', 5000); toast((j.title || 'A download') + ' failed'); }
+    }
+    prevStatus[j.id] = j.status;
+  });
+  const active = jobs.filter(j => j.status === 'queued' || j.status === 'running').length;
+  $('#qCount').hidden = !active; $('#qCount').textContent = active;
+}
+
+// ---------- queue ----------
+function renderJobs() {
+  const key = JSON.stringify(jobs);
+  if (key === lastJson) return;
+  lastJson = key;
+  const ul = $('#jobs');
+  if (!jobs.length) {
+    ul.innerHTML = '<li class="empty"><canvas width="32" height="32" aria-hidden="true"></canvas><span>Nothing here yet. Send a link from the Send tab.</span></li>';
+    opDrawSprite(ul.querySelector('canvas'), OP_GUIDE[linkState === 'online' ? 'idle' : 'sleep'][0], 1);
+    return;
+  }
+  ul.innerHTML = jobs.map(j => {
+    const kind = j.playlist ? 'playlist' : (j.kind === 'audio' ? 'audio' : 'video');
+    const what = (j.kind === 'audio' ? 'MP3' : 'Video ' + j.quality) + (j.playlist ? ', playlist' : '');
+    const name = j.title || j.url;
+    const pct = j.status === 'done' ? 100 : (j.progress || 0);
+    let acts = '';
+    if (j.status === 'done' && j.files.length === 1) acts += `<button class="btn small primary" data-act="save" data-id="${esc(j.id)}">Save to phone</button>`;
+    if (j.status === 'done' && j.files.length > 1) acts += `<button class="btn small primary" data-act="save" data-id="${esc(j.id)}">Save all (${j.files.length})</button>`;
+    if (j.status === 'queued' || j.status === 'running') acts += `<button class="btn small" data-act="cancel" data-id="${esc(j.id)}">Cancel</button>`;
+    if (j.status === 'error' || j.status === 'cancelled') acts += `<button class="btn small" data-act="retry" data-id="${esc(j.id)}">Try again</button>`;
+    return `<li class="job st-${esc(j.status)}"><canvas data-kind="${kind}" aria-hidden="true"></canvas><div>
+      <div class="jt">${esc(name)}</div><div class="jm">${esc(what)} · ${esc(j.message || j.status)}</div>
+      ${(j.status === 'running' || j.status === 'queued') ? `<div class="jbar"><i style="width:${pct}%"></i></div>` : ''}
+      ${acts ? `<div class="ja">${acts}</div>` : ''}</div></li>`;
+  }).join('');
+  $$('#jobs canvas').forEach(c => opDrawSprite(c, OP_ICONS[c.dataset.kind], 4));
+}
+function saveJob(id) {
+  const j = jobs.find(x => x.id === id); if (!j) return;
+  j.files.forEach(f => {
+    const url = base() + '/api/file?id=' + encodeURIComponent(j.id) + '&n=' + f.n;
+    if (Native && Native.saveFile) {
+      const r = Native.saveFile(url, S.link.code, f.name);
+      if (r !== 'ok') toast('Could not save: ' + r);
+    } else {
+      window.open(url + '&code=' + encodeURIComponent(S.link.code), '_blank');
+    }
+  });
+  sfx.chime();
+  toast(Native ? 'Saving to Download / The Operator' : 'Download started');
+}
+
+// ---------- send ----------
+async function send() {
+  const url = $('#url').value.trim();
+  if (!/^https?:\/\/\S+$/i.test(url)) { sfx.buzz(); say('oops', 'I need a full https:// link.', 3500); $('#url').focus(); return; }
+  if (linkState !== 'online') { sfx.buzz(); go('link'); return; }
+  const body = new URLSearchParams({ url: url, kind: S.kind, quality: S.quality, playlist: S.playlist ? '1' : '0', subs: S.subs ? '1' : '0', lang: $('#lang').value.trim() });
+  $('#sendBtn').disabled = true;
+  try {
+    await api('/api/jobs', { method: 'POST', body: body.toString() });
+    sfx.blip();
+    say('happy', 'Patching it through to your PC.', 3000);
+    toast('Sent to your PC');
+    $('#url').value = '';
+    poll(true);
+  } catch (e) {
+    sfx.buzz(); say('oops', 'Could not send that.', 4000); toast(e.message || 'Could not send');
+  } finally { $('#sendBtn').disabled = linkState !== 'online'; }
+}
+window.opReceiveShare = function (text) {
+  const m = String(text || '').match(/https?:\/\/\S+/);
+  if (!m) return;
+  $('#url').value = m[0];
+  go('send');
+  say('happy', 'Got your link. Tap Send.', 5000);
+};
+
+// ---------- QR pairing (camera) ----------
+let stream = null, scanning = false;
+function loadJsQR() {
+  return new Promise((res, rej) => {
+    if (window.jsQR) return res();
+    const s = document.createElement('script'); s.src = 'lib/jsQR.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s);
+  });
+}
+async function startScan() {
+  const msg = $('#scanMsg');
+  msg.textContent = 'Starting camera...';
+  try {
+    await loadJsQR();
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+  } catch (e) {
+    msg.textContent = 'Camera is blocked or missing. Type the address and code below instead.';
+    sfx.buzz(); return;
+  }
+  const v = $('#scanVid'); v.srcObject = stream; $('#scanBox').hidden = false;
+  await v.play().catch(() => {});
+  scanning = true; msg.textContent = 'Point the camera at the QR on your PC screen.';
+  const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
+  (function tick() {
+    if (!scanning) return;
+    if (v.videoWidth) {
+      const w = 480, h = Math.round(480 * v.videoHeight / v.videoWidth);
+      cv.width = w; cv.height = h; ctx.drawImage(v, 0, 0, w, h);
+      const r = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' });
+      if (r && /^OPERATOR\|/.test(r.data)) {
+        const p = r.data.split('|');
+        stopScan(); sfx.blip();
+        msg.textContent = 'Code found. Linking...';
+        connect(p[1], parseInt(p[2], 10) || PORT, p[3]).then(ok => { msg.textContent = ok ? 'Linked.' : ''; if (ok) setTimeout(() => go('send'), 900); });
+        return;
+      }
+    }
+    setTimeout(tick, 180);
+  })();
+}
+function stopScan() {
+  scanning = false;
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  const b = $('#scanBox'); if (b) b.hidden = true;
+}
+
+// ---------- share-the-app QR ----------
+function drawAppQr() {
+  const q = qrcode(0, 'M'); q.addData(APK_URL); q.make();
+  const n = q.getModuleCount(), m = 2, cv = $('#appQr'), sc = 4;
+  cv.width = (n + m * 2) * sc; cv.height = cv.width;
+  const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) ctx.fillRect((c + m) * sc, (r + m) * sc, sc, sc);
+}
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) {}
+  if (Native && Native.copy) { Native.copy(t); return true; }
+  return false;
+}
+
+// ---------- events ----------
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.go) { go(b.dataset.go); return; }
+  if (b.dataset.act === 'save') saveJob(b.dataset.id);
+  if (b.dataset.act === 'cancel') { api('/api/cancel?id=' + encodeURIComponent(b.dataset.id), { method: 'POST' }).then(() => poll(true)).catch(() => {}); sfx.tick(); }
+  if (b.dataset.act === 'retry') {
+    const j = jobs.find(x => x.id === b.dataset.id);
+    if (j) { $('#url').value = j.url; S.kind = j.kind; S.quality = j.quality; S.playlist = j.playlist; syncForm(); go('send'); }
+  }
+  if (b.dataset.av != null) { S.avatar = +b.dataset.av; store.set('avatar', S.avatar); setPressed('#avGrid', null); $$('#avGrid button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawMe(); sfx.blip(); }
+  if (b.closest('.seg') && b.dataset.v) {
+    const seg = b.closest('.seg').id;
+    if (seg === 'kindSeg') { S.kind = b.dataset.v; store.set('kind', S.kind); }
+    if (seg === 'qualSeg') { S.quality = b.dataset.v; store.set('quality', S.quality); }
+    if (seg === 'themeSeg') { S.theme = b.dataset.v; store.set('theme', S.theme); applyTheme(); }
+    if (seg === 'fxSeg') { S.fx = b.dataset.v; store.set('fx', S.fx); applyFx(); startHolo(); }
+    syncForm(); sfx.tick();
+  }
+});
+function syncForm() {
+  setPressed('#kindSeg', S.kind); setPressed('#qualSeg', S.quality);
+  $('#qualRow').classList.toggle('hide', S.kind === 'audio');
+  $('#optList').checked = S.playlist; $('#optSubs').checked = S.subs;
+  $('#subsRow').classList.toggle('on', S.subs); $('#lang').value = S.lang;
+}
+$('#optList').addEventListener('change', e => { S.playlist = e.target.checked; sfx.tick(); });
+$('#optSubs').addEventListener('change', e => { S.subs = e.target.checked; store.set('subs', S.subs); syncForm(); sfx.tick(); });
+$('#lang').addEventListener('change', e => { S.lang = e.target.value.trim() || 'en'; store.set('lang', S.lang); });
+$('#sendBtn').addEventListener('click', send);
+$('#url').addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+$('#pasteBtn').addEventListener('click', async () => {
+  let t = '';
+  try { t = await navigator.clipboard.readText(); } catch (e) {}
+  if (!t && Native && Native.paste) t = Native.paste();
+  if (t) { $('#url').value = t.trim(); sfx.blip(); } else toast('Long-press the box and choose Paste');
+});
+$('#clearBtn').addEventListener('click', () => { if (!S.link) return; api('/api/clear', { method: 'POST' }).then(() => poll(true)).catch(() => {}); sfx.tick(); });
+$('#scanBtn').addEventListener('click', () => { sfx.blip(); scanning ? stopScan() : startScan(); });
+$('#connectBtn').addEventListener('click', () => {
+  const ip = $('#ip').value.trim(), code = $('#code').value.trim();
+  if (!/^[\w.-]+$/.test(ip)) { toast('Type the PC address, like 192.168.1.23'); sfx.buzz(); return; }
+  if (!/^\d{6}$/.test(code)) { toast('The code has 6 digits'); sfx.buzz(); return; }
+  connect(ip, PORT, code);
+});
+$('#forgetBtn').addEventListener('click', () => { S.link = null; store.set('link', null); jobs = []; lastJson = ''; renderJobs(); clearTimeout(pollT); $('#ip').value = ''; $('#code').value = ''; setLink('none'); sfx.tick(); });
+$('#patchBtn').addEventListener('click', () => { sfx.blip(); say('happy', TIPS[tipN++ % TIPS.length], 4000); });
+$('#patchChk').addEventListener('change', e => { S.patch = e.target.checked; store.set('patch', S.patch); applyPatch(); });
+$('#bubbleChk').addEventListener('change', e => { S.bubbles = e.target.checked; store.set('bubbles', S.bubbles); applyPatch(); });
+$('#muteChk').addEventListener('change', e => { S.mute = e.target.checked; store.set('mute', S.mute); audio(); });
+$('#vol').addEventListener('input', e => { S.vol = +e.target.value; store.set('vol', S.vol); audio(); });
+$('#vol').addEventListener('change', () => sfx.blip());
+$('#copyBtn').addEventListener('click', async () => { toast((await copyText(APK_URL)) ? 'Link copied' : APK_URL); sfx.blip(); });
+$('#cardBtn').addEventListener('click', () => { location.href = 'qr-card.html'; });
+$('#replayBtn').addEventListener('click', () => { store.set('seenBoot', ''); location.reload(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.link) poll(true); });
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (S.theme === 'system') applyTheme(); });
+
+// ---------- cursor HUD (mouse) + tap ripples (touch) ----------
+(function hud() {
+  const ret = $('#reticle'), lock = $('#lock'), trails = $$('.trail');
+  const pts = trails.map(() => ({ x: -50, y: -50 }));
+  let mx = -50, my = -50;
+  addEventListener('pointerdown', e => {
+    audio();
+    if (S.fx === 'off') return;
+    const r = document.createElement('div'); r.className = 'ripple'; r.style.left = e.clientX + 'px'; r.style.top = e.clientY + 'px';
+    document.body.appendChild(r); setTimeout(() => r.remove(), 480);
+  }, { passive: true });
+  addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse' || S.fx === 'off') { document.body.classList.remove('hud-mouse'); lock.style.display = 'none'; return; }
+    document.body.classList.add('hud-mouse');
+    mx = e.clientX; my = e.clientY; ret.style.transform = `translate(${mx}px,${my}px)`;
+    const b = e.target.closest && e.target.closest('button,.input,input[type=range]');
+    if (b) {
+      const r = b.getBoundingClientRect();
+      Object.assign(lock.style, { display: 'block', left: (r.left - 4) + 'px', top: (r.top - 4) + 'px', width: (r.width + 8) + 'px', height: (r.height + 8) + 'px' });
+      if (b !== hud.last) { hud.last = b; sfx.tick(); }
+    } else { lock.style.display = 'none'; hud.last = null; }
+  }, { passive: true });
+  (function trail() {
+    if (document.body.classList.contains('hud-mouse') && S.fx === 'full') {
+      let px = mx, py = my;
+      pts.forEach((p, i) => { p.x += (px - p.x) * 0.35; p.y += (py - p.y) * 0.35; trails[i].style.transform = `translate(${p.x}px,${p.y}px)`; trails[i].style.opacity = 0.5 - i * 0.14; px = p.x; py = p.y; });
+    }
+    requestAnimationFrame(trail);
+  })();
+})();
+
+// ---------- infinite background: grid floor + falling code ----------
+(function bg() {
+  const cv = $('#bg'), ctx = cv.getContext('2d');
+  let W = 0, H = 0, dpr = 1, last = 0, tx = 0, ty = 0;
+  const cols = [], glyphs = '0123456789ABCDEF<>/=+*';
+  function size() {
+    dpr = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cols.length = 0;
+    const n = Math.max(6, Math.round(W / 34));
+    let s = 7;
+    for (let i = 0; i < n; i++) { s = s * 16807 % 2147483647; cols.push({ x: (i + 0.5) * W / n, sp: 18 + (s % 40), off: s % 997, len: 5 + (s % 7) }); }
+  }
+  function css(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+  function draw(t) {
+    const dark = document.documentElement.dataset.theme !== 'light';
+    const acc = css('--accent'), hz = H * 0.46;
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, css('--sky1')); g.addColorStop(0.46, css('--sky2')); g.addColorStop(1, css('--sky1'));
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    const px = tx * 6, py = ty * 4;
+    // falling code in the sky, wrapped with modulo so it never restarts
+    ctx.font = '600 13px Chakra, monospace'; ctx.textAlign = 'center';
+    cols.forEach((c, ci) => {
+      const span = hz + c.len * 16, y0 = ((t * c.sp / 1000 + c.off) % span) - c.len * 16;
+      for (let k = 0; k < c.len; k++) {
+        const y = y0 + k * 16; if (y < 0 || y > hz) continue;
+        const a = (k + 1) / c.len * (1 - y / hz) * (dark ? 0.55 : 0.35);
+        ctx.fillStyle = acc; ctx.globalAlpha = a;
+        const gi = (ci * 7 + Math.floor((y0 + k * 16) / 16) * 13 + k) % glyphs.length;
+        ctx.fillText(glyphs[(gi + glyphs.length) % glyphs.length], c.x + px * 0.5, y + py * 0.5);
+      }
+    });
+    ctx.globalAlpha = 1;
+    // horizon glow
+    const hg = ctx.createLinearGradient(0, hz - 40, 0, hz + 40);
+    hg.addColorStop(0, 'transparent'); hg.addColorStop(0.5, acc); hg.addColorStop(1, 'transparent');
+    ctx.globalAlpha = dark ? 0.35 : 0.2; ctx.fillStyle = hg; ctx.fillRect(0, hz - 40, W, 80); ctx.globalAlpha = 1;
+    // perspective grid floor scrolling toward the viewer
+    ctx.strokeStyle = acc; ctx.lineWidth = 1;
+    const rows = 18, f = (t / 2600) % 1, cx = W / 2 + px;
+    for (let k = 0; k < rows; k++) {
+      const d = k + 1 - f, y = hz + (H - hz) * (1 / d) * 0.9 + py;
+      if (y < hz || y > H) continue;
+      ctx.globalAlpha = Math.min(1, (y - hz) / (H - hz) * 1.6) * (dark ? 0.55 : 0.35);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+    for (let j = -14; j <= 14; j++) {
+      ctx.globalAlpha = dark ? 0.32 : 0.2;
+      ctx.beginPath(); ctx.moveTo(cx + j * 14, hz); ctx.lineTo(cx + j * W * 0.16, H); ctx.stroke();
+    }
+    // fog over the far grid so the end is never seen
+    const fg = ctx.createLinearGradient(0, hz, 0, hz + (H - hz) * 0.35);
+    fg.addColorStop(0, css('--sky2')); fg.addColorStop(1, 'transparent');
+    ctx.globalAlpha = 1; ctx.fillStyle = fg; ctx.fillRect(0, hz, W, (H - hz) * 0.35);
+  }
+  window.drawBgOnce = () => { if (W) draw(performance.now()); };
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (document.hidden || S.fx === 'off') return;
+    const minGap = S.fx === 'lite' ? 2000 : 33;   // Full: about 30 fps. Lite: a very slow drift.
+    if (now - last < minGap) return;
+    last = now;
+    draw(S.fx === 'lite' ? now / 8 : now);
+  }
+  addEventListener('resize', () => { size(); window.drawBgOnce(); });
+  addEventListener('deviceorientation', e => { if (e.gamma == null) return; tx = Math.max(-1, Math.min(1, e.gamma / 30)); ty = Math.max(-1, Math.min(1, (e.beta - 40) / 30)); });
+  addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { tx = e.clientX / W * 2 - 1; ty = e.clientY / H * 2 - 1; } }, { passive: true });
+  size(); requestAnimationFrame(loop);
+})();
+
+// ---------- hologram: rotating wireframe emblem (ring + download arrow) ----------
+let holoRun = false;
+function startHolo() { holoRun = true; }
+(function holo() {
+  const cv = $('#holo'), ctx = cv.getContext('2d');
+  let W = 0, H = 0, rotY = 0.6, rotX = -0.35, zoom = 1, vy = 0, drag = null, lastT = 0;
+  const ptrs = new Map(); let pinch0 = 0, zoom0 = 1;
+  // geometry: list of line segments [x1,y1,z1,x2,y2,z2]
+  const segs = [];
+  const R = 1, r = 0.16, N = 28, M = 6;
+  for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
+    const a = i / N * Math.PI * 2, b = j / M * Math.PI * 2, a2 = (i + 1) / N * Math.PI * 2, b2 = (j + 1) / M * Math.PI * 2;
+    const p = (A, B) => [(R + r * Math.cos(B)) * Math.cos(A), r * Math.sin(B), (R + r * Math.cos(B)) * Math.sin(A)];
+    const p1 = p(a, b), p2 = p(a2, b), p3 = p(a, b2);
+    segs.push(p1.concat(p2)); if (i % 2 === 0) segs.push(p1.concat(p3));
+  }
+  // ring lies in the XZ plane; turn it upright (XY plane) so the arrow sits inside
+  segs.forEach(s => { for (let k = 0; k < 6; k += 3) { const y = s[k + 1], z = s[k + 2]; s[k + 1] = -z; s[k + 2] = y; } });
+  const arrow = [[-0.18, 0.62], [0.18, 0.62], [0.18, 0.05], [0.42, 0.05], [0, -0.55], [-0.42, 0.05], [-0.18, 0.05]];
+  const dz = 0.12;
+  arrow.forEach((p, i) => {
+    const q = arrow[(i + 1) % arrow.length];
+    segs.push([p[0], p[1], dz, q[0], q[1], dz]); segs.push([p[0], p[1], -dz, q[0], q[1], -dz]); segs.push([p[0], p[1], dz, p[0], p[1], -dz]);
+  });
+  function size() { const d = Math.min(2, devicePixelRatio || 1); W = cv.clientWidth; H = cv.clientHeight; cv.width = W * d; cv.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0); }
+  function draw(t) {
+    const acc = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    ctx.clearRect(0, 0, W, H);
+    const cx = W * 0.62, cy = H * 0.44, sc = Math.min(W, H) * 0.3 * zoom;
+    // light-cone base
+    const baseY = cy + sc * 1.25;
+    const cg = ctx.createLinearGradient(0, cy - sc, 0, baseY);
+    cg.addColorStop(0, 'transparent'); cg.addColorStop(1, acc);
+    ctx.globalAlpha = 0.18; ctx.fillStyle = cg;
+    ctx.beginPath(); ctx.moveTo(cx - sc * 0.35, cy - sc * 0.9); ctx.lineTo(cx + sc * 0.35, cy - sc * 0.9); ctx.lineTo(cx + sc * 0.9, baseY); ctx.lineTo(cx - sc * 0.9, baseY); ctx.fill();
+    ctx.globalAlpha = 0.6; ctx.strokeStyle = acc; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(cx, baseY, sc * 0.9, sc * 0.16, 0, 0, Math.PI * 2); ctx.stroke();
+    // project and draw the emblem
+    const cy1 = Math.cos(rotY), sy1 = Math.sin(rotY), cx1 = Math.cos(rotX), sx1 = Math.sin(rotX);
+    const pr = (x, y, z) => { const x2 = x * cy1 + z * sy1, z2 = -x * sy1 + z * cy1; const y2 = y * cx1 - z2 * sx1, z3 = y * sx1 + z2 * cx1; const f = 3.2 / (3.2 + z3); return [cx + x2 * sc * f, cy - y2 * sc * f, z3]; };
+    const flick = S.fx === 'full' ? 0.85 + 0.15 * Math.sin(t / 700) : 0.95;   // slow shimmer, well under 3 flashes a second
+    ctx.lineWidth = 1.3; ctx.strokeStyle = acc;
+    if (S.fx === 'full') { ctx.shadowColor = acc; ctx.shadowBlur = 8; }
+    segs.forEach(s => {
+      const a = pr(s[0], s[1], s[2]), b = pr(s[3], s[4], s[5]);
+      ctx.globalAlpha = Math.max(0.15, Math.min(1, 0.75 - (a[2] + b[2]) * 0.35)) * flick;
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    });
+    ctx.shadowBlur = 0; ctx.globalAlpha = 0.07; ctx.fillStyle = acc;
+    for (let y = (t / 40) % 4; y < H; y += 4) ctx.fillRect(0, y, W, 1);   // scanlines
+    ctx.globalAlpha = 1;
+  }
+  function loop(t) {
+    requestAnimationFrame(loop);
+    if (document.hidden || screen !== 'send' || !booted) return;
+    if (S.fx !== 'full' && t - lastT < 120 && !drag && !vy) return;
+    lastT = t;
+    if (!drag) { rotY += vy; vy *= 0.94; if (Math.abs(vy) < 0.0005) vy = 0; if (S.fx === 'full') rotY += 0.008; }
+    draw(t);
+  }
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, e); drag = { x: e.clientX, y: e.clientY }; if (ptrs.size === 2) { const [p, q] = [...ptrs.values()]; pinch0 = Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY); zoom0 = zoom; } });
+  cv.addEventListener('pointermove', e => {
+    if (!ptrs.has(e.pointerId)) return; ptrs.set(e.pointerId, e);
+    if (ptrs.size === 2) { const [p, q] = [...ptrs.values()]; zoom = Math.max(0.6, Math.min(1.8, zoom0 * Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY) / (pinch0 || 1))); return; }
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag = { x: e.clientX, y: e.clientY };
+    rotY += dx * 0.012; vy = dx * 0.004; rotX = Math.max(-1.2, Math.min(1.2, rotX + dy * 0.008));
+  });
+  const up = e => { ptrs.delete(e.pointerId); if (!ptrs.size) drag = null; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', e => { e.preventDefault(); zoom = Math.max(0.6, Math.min(1.8, zoom * (e.deltaY < 0 ? 1.08 : 0.92))); }, { passive: false });
+  new ResizeObserver(size).observe(cv);
+  size(); requestAnimationFrame(loop);
+})();
+
+// ---------- start ----------
+function afterBoot() {
+  if (S.link) connect(S.link.ip, S.link.port, S.link.code, true); else setLink('none');
+}
+applyTheme(); applyFx();
+$('#topVer').textContent = 'v' + VERSION;
+$('#aboutVer').textContent = 'The Operator for Android, version ' + VERSION + '. Needs The Operator 1.1 or newer on your PC.';
+$('#muteChk').checked = S.mute; $('#vol').value = S.vol;
+applyPatch(); drawMe(); buildAvatars(); syncForm(); drawAppQr(); renderJobs(); setLink(S.link ? 'checking' : 'none');
+boot();
+}
+</script>
+</body>
+</html>
