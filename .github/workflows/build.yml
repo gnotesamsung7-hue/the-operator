@@ -49,7 +49,11 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           VERSION_CODE: ${{ github.run_number }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          # Tolerate a pasted "KEYSTORE_BASE64=" prefix, spaces or line breaks around the value.
+          printf '%s' "$KEYSTORE_BASE64" | sed 's/^KEYSTORE_BASE64=//' | tr -d ' \r\n\t' | base64 -d > "$RUNNER_TEMP/release.jks" \
+            || { echo "::error::KEYSTORE_BASE64 is not valid. Paste the whole long text after KEYSTORE_BASE64= from secrets.txt again."; exit 1; }
+          keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" > /dev/null \
+            || { echo "::error::The keystore or KEYSTORE_PASSWORD is wrong. Paste both again from secrets.txt."; exit 1; }
           export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
           gradle assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/the-operator.apk"

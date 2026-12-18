@@ -1,0 +1,13 @@
+# Secrets never go in this public repo (see NOTES.md)
+*.jks
+*.keystore
+*.p12
+.env
+secrets*
+# Build output
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+.idea/

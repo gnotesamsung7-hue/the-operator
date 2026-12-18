@@ -136,6 +136,14 @@ body.fx-off #opCv{width:64px;height:64px;filter:none}
 .banner{display:flex;align-items:center;gap:12px;justify-content:space-between;border:1px solid var(--warn);color:var(--ink);background:color-mix(in srgb,var(--warn) 12%,var(--surface));border-radius:12px;padding:8px 8px 8px 16px;font-size:15px}
 .banner[hidden]{display:none}
 .subsrow{display:none}.subsrow.on{display:flex}
+.info{margin-top:12px;padding:12px;border-radius:8px;border:1px solid var(--accent);background:var(--surface2);display:grid;gap:2px}
+.info[hidden],.trim[hidden],#oldPc[hidden]{display:none}
+.info b{font-weight:600;overflow-wrap:anywhere;line-height:1.3}
+.info span{font-size:14px;color:var(--mute)}
+.trim{display:grid;gap:8px;padding:8px 0 8px}
+.trimrow{display:grid;grid-template-columns:48px 96px minmax(0,1fr);gap:8px;align-items:center}
+.trimrow .lbl{margin:0}.trimrow .input{min-height:40px;padding:0 8px;width:100%}
+.trim.nodur input[type=range]{display:none}.trim.nodur .trimrow{grid-template-columns:48px 120px}
 #qualRow.hide{display:none}
 </style>
 <section class="screen on" id="s-send" aria-label="Send">
@@ -147,7 +155,8 @@ body.fx-off #opCv{width:64px;height:64px;filter:none}
   <div class="banner" id="nolink" hidden><span>Link your PC first.</span><button class="btn small" data-go="link">Link PC</button></div>
   <div class="card">
     <label class="lbl" for="url">YouTube link</label>
-    <div class="row"><input class="input" id="url" type="url" inputmode="url" placeholder="https://youtu.be/..." autocomplete="off"><button class="btn" id="pasteBtn" type="button">Paste</button></div>
+    <div class="row"><input class="input" id="url" type="url" inputmode="url" placeholder="https://youtu.be/..." autocomplete="off"><button class="btn" id="pasteBtn" type="button">Paste</button><button class="btn" id="lookBtn" type="button">Look up</button></div>
+    <div class="info" id="info" hidden><b id="infoTitle"></b><span id="infoMeta"></span></div>
     <div style="height:16px"></div>
     <span class="lbl">Save as</span>
     <div class="seg" id="kindSeg"><button type="button" data-v="video" aria-pressed="true">Video (MP4)</button><button type="button" data-v="audio" aria-pressed="false">Audio (MP3)</button></div>
@@ -156,6 +165,13 @@ body.fx-off #opCv{width:64px;height:64px;filter:none}
     <div style="height:8px"></div>
     <label class="switch"><input type="checkbox" id="optList"> Whole playlist</label>
     <label class="switch"><input type="checkbox" id="optSubs"> Subtitles</label>
+    <label class="switch"><input type="checkbox" id="optTrim"> Trim</label>
+    <div class="trim" id="trimBox" hidden>
+      <div class="trimrow"><label class="lbl" for="trimFrom">From</label><input class="input" id="trimFrom" value="0:00" inputmode="numeric" autocomplete="off"><input type="range" id="rangeFrom" min="0" max="600" step="1" value="0" aria-label="Trim start"></div>
+      <div class="trimrow"><label class="lbl" for="trimTo">To</label><input class="input" id="trimTo" placeholder="end" inputmode="numeric" autocomplete="off"><input type="range" id="rangeTo" min="0" max="600" step="1" value="600" aria-label="Trim end"></div>
+      <p class="note" id="trimNote">Type times like 1:05. Look up the link to use the sliders.</p>
+    </div>
+    <p class="note" id="oldPc" hidden>Update The Operator on your PC to 1.2 to use Look up and Trim.</p>
     <div class="row subsrow" id="subsRow"><label class="lbl" for="lang" style="margin:0">Language</label><input class="input" id="lang" value="en" style="flex:0 1 140px;min-height:40px"><span class="note" style="margin:0">e.g. en or en, fil</span></div>
     <div style="height:16px"></div>
     <button class="btn primary big" id="sendBtn" type="button">SEND TO PC</button>
@@ -310,13 +326,24 @@ const S = {
   vol: store.get('vol', 50), mute: store.get('mute', false), avatar: store.get('avatar', 0),
   link: store.get('link', null), kind: store.get('kind', 'video'), quality: store.get('quality', 'Best'),
   playlist: false, subs: store.get('subs', false), lang: store.get('lang', 'en'),
-  patch: store.get('patch', true), bubbles: store.get('bubbles', true)
+  patch: store.get('patch', true), bubbles: store.get('bubbles', true),
+  trim: false, duration: 0, pcVersion: '', pcState: 'idle'
 };
 const Native = window.OperatorNative || null;
 
 // ---------- small helpers ----------
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
+function parseTime(t) {
+  t = String(t || '').trim();
+  if (/^\d+(\.\d+)?$/.test(t)) return parseFloat(t);
+  const m = t.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/);
+  return m ? (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + parseFloat(m[3]) : null;
+}
+function fmtTime(s) {
+  s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0');
+  return h ? h + ':' + String(m).padStart(2, '0') + ':' + x : m + ':' + x;
+}
 function setPressed(seg, v) { $$(seg + ' button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v))); }
 
 // ---------- theme + FX ----------
@@ -404,7 +431,7 @@ function buildAvatars() {
 
 // Patch, the guide character. Moods follow real events; the bubble closes itself.
 let mood = 'idle', moodUntil = 0, frameN = 0, talkUntil = 0, bubbleT = null, lastSaid = '';
-const TIPS = ['Share a link from the YouTube app straight to me.', 'MP3 saves the sound only. Handy for music.', 'Tick Whole playlist to grab every video in a list.', 'Done downloads wait in Queue. Tap Save to phone.', 'Effects too much? Settings, Effects, Lite or Off.'];
+const TIPS = ['Tap Look up to see the title and length first.', 'Turn on Trim to keep just part of a video or song.', 'Share a link from the YouTube app straight to me.', 'MP3 saves the sound only. Handy for music.', 'Tick Whole playlist to grab every video in a list.', 'Done downloads wait in Queue. Tap Save to phone.', 'Effects too much? Settings, Effects, Lite or Off.'];
 let tipN = 0;
 function say(m, text, hold) {
   mood = m;
@@ -485,14 +512,17 @@ function idleMood() {
   else if (linkState === 'offline') say('sleep', "Can't reach your PC. Phone link on?");
   else if (linkState === 'badcode') say('oops', 'Wrong code. Check it on the PC.');
   else if (linkState === 'checking') say('think', 'Dialing your PC...');
-  else if (run) say('think', run.message || 'Downloading...');
+  else if (S.pcState === 'update') say('update', 'Your PC is updating its tools.');
+  else if (S.pcState === 'lookup' || looking) say('look', 'Looking it up...');
+  else if (run) say('download', run.message || 'Downloading...');
   else say('idle', 'Ready. Paste or share a link.');
 }
 async function connect(ip, port, code, quiet) {
   S.link = { ip: ip, port: port || PORT, code: code };
   setLink('checking');
   try {
-    await api('/api/ping', { timeout: 5000 });
+    const pg = await api('/api/ping', { timeout: 5000 });
+    S.pcVersion = pg.version || ''; S.pcState = pg.pc || 'idle'; checkPcVersion();
     store.set('link', S.link);
     setLink('online');
     if (!quiet) { sfx.chime(); say('happy', 'Linked. Send me a link.', 3500); toast('Linked to your PC'); }
@@ -513,6 +543,7 @@ async function poll(now) {
     const j = await api('/api/jobs', { timeout: 5000 });
     if (linkState !== 'online') setLink('online');
     jobs = j.jobs || [];
+    S.pcState = j.pc || 'idle';
     notice();
     renderJobs();
   } catch (e) {
@@ -547,7 +578,8 @@ function renderJobs() {
   }
   ul.innerHTML = jobs.map(j => {
     const kind = j.playlist ? 'playlist' : (j.kind === 'audio' ? 'audio' : 'video');
-    const what = (j.kind === 'audio' ? 'MP3' : 'Video ' + j.quality) + (j.playlist ? ', playlist' : '');
+    const what = (j.kind === 'audio' ? 'MP3' : 'Video ' + j.quality) + (j.playlist ? ', playlist' : '') +
+      (j.trimStart != null ? ', ' + fmtTime(j.trimStart) + '–' + (j.trimEnd != null ? fmtTime(j.trimEnd) : 'end') : '');
     const name = j.title || j.url;
     const pct = j.status === 'done' ? 100 : (j.progress || 0);
     let acts = '';
@@ -583,13 +615,18 @@ async function send() {
   if (!/^https?:\/\/\S+$/i.test(url)) { sfx.buzz(); say('oops', 'I need a full https:// link.', 3500); $('#url').focus(); return; }
   if (linkState !== 'online') { sfx.buzz(); go('link'); return; }
   const body = new URLSearchParams({ url: url, kind: S.kind, quality: S.quality, playlist: S.playlist ? '1' : '0', subs: S.subs ? '1' : '0', lang: $('#lang').value.trim() });
+  if (S.trim && !S.playlist) {
+    const a = $('#trimFrom').value.trim() ? parseTime($('#trimFrom').value) : 0, b = $('#trimTo').value.trim() ? parseTime($('#trimTo').value) : null;
+    if (a == null || ($('#trimTo').value.trim() && (b == null || b <= a))) { sfx.buzz(); say('oops', 'Check the trim times.', 3500); toast('To must be after From, like 0:10 to 1:30'); return; }
+    body.set('trim_start', String(a)); if (b != null) body.set('trim_end', String(b));
+  }
   $('#sendBtn').disabled = true;
   try {
     await api('/api/jobs', { method: 'POST', body: body.toString() });
     sfx.blip();
     say('happy', 'Patching it through to your PC.', 3000);
     toast('Sent to your PC');
-    $('#url').value = '';
+    $('#url').value = ''; $('#info').hidden = true; S.duration = 0; syncTrim();
     poll(true);
   } catch (e) {
     sfx.buzz(); say('oops', 'Could not send that.', 4000); toast(e.message || 'Could not send');
@@ -602,6 +639,55 @@ window.opReceiveShare = function (text) {
   go('send');
   say('happy', 'Got your link. Tap Send.', 5000);
 };
+
+// ---------- look up + trim ----------
+let looking = false;
+function checkPcVersion() {
+  const v = (S.pcVersion || '0').split('.').map(Number), ok = v[0] > 1 || (v[0] === 1 && (v[1] || 0) >= 2);
+  $('#lookBtn').disabled = !ok; $('#optTrim').disabled = !ok; $('#oldPc').hidden = ok || !S.pcVersion;
+  if (!ok) { S.trim = false; syncTrim(); }
+}
+async function lookUp() {
+  const url = $('#url').value.trim();
+  if (!/^https?:\/\/\S+$/i.test(url)) { sfx.buzz(); say('oops', 'I need a full https:// link.', 3500); return; }
+  if (linkState !== 'online') { sfx.buzz(); go('link'); return; }
+  looking = true; $('#lookBtn').disabled = true; sfx.blip(); say('look', 'Looking it up...');
+  try {
+    const r = await api('/api/lookup', { method: 'POST', body: new URLSearchParams({ url: url, playlist: S.playlist ? '1' : '0' }).toString() });
+    let res = null;
+    for (let i = 0; i < 90 && !res; i++) {
+      await new Promise(ok => setTimeout(ok, 800));
+      const x = await api('/api/lookup?id=' + encodeURIComponent(r.id));
+      if (x.status === 'done' || x.status === 'error') res = x;
+    }
+    if (!res) throw new Error('The PC took too long. Try again.');
+    if (res.status === 'error') throw new Error(res.message || "The PC couldn't look that up.");
+    S.duration = res.duration || 0;
+    $('#infoTitle').textContent = res.title || url;
+    $('#infoMeta').textContent = [res.uploader, res.count ? res.count + ' videos' : (S.duration ? fmtTime(S.duration) + ' long' : '')].filter(Boolean).join(' · ');
+    $('#info').hidden = false;
+    if (S.duration) { $('#trimFrom').value = '0:00'; $('#trimTo').value = fmtTime(S.duration); }
+    syncTrim(); sfx.chime();
+    say('happy', S.duration ? 'Found it: ' + fmtTime(S.duration) + ' long.' : 'Found it.', 4000);
+  } catch (e) {
+    sfx.buzz(); say('oops', 'Could not look that up.', 4500); toast(e.message || 'Could not look that up');
+  } finally { looking = false; checkPcVersion(); }
+}
+function syncTrim() {
+  const box = $('#trimBox'), on = S.trim && !S.playlist;
+  $('#optTrim').checked = S.trim; $('#optTrim').closest('.switch').style.opacity = S.playlist ? 0.5 : 1;
+  box.hidden = !on;
+  box.classList.toggle('nodur', !S.duration);
+  if (S.duration) {
+    ['#rangeFrom', '#rangeTo'].forEach(id => { $(id).max = Math.ceil(S.duration); });
+    const a = parseTime($('#trimFrom').value), b = $('#trimTo').value.trim() ? parseTime($('#trimTo').value) : S.duration;
+    if (a != null) $('#rangeFrom').value = a; if (b != null) $('#rangeTo').value = b;
+  }
+  const a = parseTime($('#trimFrom').value) || 0, b = $('#trimTo').value.trim() ? parseTime($('#trimTo').value) : (S.duration || null);
+  $('#trimNote').textContent = S.playlist ? 'Trim is off for whole playlists.' :
+    (b != null && a != null && b > a ? 'Keeps ' + fmtTime(b - a) + ', from ' + fmtTime(a) + ' to ' + fmtTime(b) + '.' :
+     S.duration ? 'To must be after From.' : 'Type times like 1:05. Blank To = to the end. Look up the link to use the sliders.');
+}
 
 // ---------- QR pairing (camera) ----------
 let stream = null, scanning = false;
@@ -688,7 +774,13 @@ function syncForm() {
   $('#optList').checked = S.playlist; $('#optSubs').checked = S.subs;
   $('#subsRow').classList.toggle('on', S.subs); $('#lang').value = S.lang;
 }
-$('#optList').addEventListener('change', e => { S.playlist = e.target.checked; sfx.tick(); });
+$('#optList').addEventListener('change', e => { S.playlist = e.target.checked; syncTrim(); sfx.tick(); });
+$('#optTrim').addEventListener('change', e => { S.trim = e.target.checked; syncTrim(); sfx.tick(); });
+$('#lookBtn').addEventListener('click', lookUp);
+['#trimFrom', '#trimTo'].forEach(id => $(id).addEventListener('input', syncTrim));
+$('#rangeFrom').addEventListener('input', e => { let a = +e.target.value; const b = +$('#rangeTo').value; if (a >= b) { a = Math.max(0, b - 1); e.target.value = a; } $('#trimFrom').value = fmtTime(a); syncTrim(); });
+$('#rangeTo').addEventListener('input', e => { let b = +e.target.value; const a = +$('#rangeFrom').value; if (b <= a) { b = a + 1; e.target.value = b; } $('#trimTo').value = fmtTime(b); syncTrim(); });
+$('#url').addEventListener('input', () => { if (!$('#info').hidden) { $('#info').hidden = true; S.duration = 0; syncTrim(); } });
 $('#optSubs').addEventListener('change', e => { S.subs = e.target.checked; store.set('subs', S.subs); syncForm(); sfx.tick(); });
 $('#lang').addEventListener('change', e => { S.lang = e.target.value.trim() || 'en'; store.set('lang', S.lang); });
 $('#sendBtn').addEventListener('click', send);
@@ -903,9 +995,9 @@ function afterBoot() {
 }
 applyTheme(); applyFx();
 $('#topVer').textContent = 'v' + VERSION;
-$('#aboutVer').textContent = 'The Operator for Android, version ' + VERSION + '. Needs The Operator 1.1 or newer on your PC.';
+$('#aboutVer').textContent = 'The Operator for Android, version ' + VERSION + '. Needs The Operator 1.1 or newer on your PC (1.2 for Look up and Trim).';
 $('#muteChk').checked = S.mute; $('#vol').value = S.vol;
-applyPatch(); drawMe(); buildAvatars(); syncForm(); drawAppQr(); renderJobs(); setLink(S.link ? 'checking' : 'none');
+applyPatch(); drawMe(); buildAvatars(); syncForm(); syncTrim(); drawAppQr(); renderJobs(); setLink(S.link ? 'checking' : 'none');
 boot();
 }
 </script>
