@@ -54,7 +54,9 @@ jobs:
           CLEAN=$(printf '%s' "$KEYSTORE_BASE64" | sed 's/^KEYSTORE_BASE64=//' | tr -d ' \r\n\t')
           BAD=$(printf '%s' "$CLEAN" | tr -d 'A-Za-z0-9+/=' | wc -c)
           echo "KEYSTORE_BASE64 is ${#CLEAN} characters long (expected about 5700), with $BAD characters that don't belong."
-          printf '%s' "$KEYSTORE_BASE64" | sed 's/^KEYSTORE_BASE64=//' | tr -d ' \r\n\t' | base64 -d > "$RUNNER_TEMP/release.jks" \
+          # Put back "=" padding that is easy to miss when copying; keytool below still checks the keystore is genuine.
+          while [ $(( ${#CLEAN} % 4 )) -ne 0 ]; do CLEAN="$CLEAN="; done
+          printf '%s' "$CLEAN" | base64 -d > "$RUNNER_TEMP/release.jks" \
             || { echo "::error::KEYSTORE_BASE64 is not valid. Paste the whole long text after KEYSTORE_BASE64= from secrets.txt again."; exit 1; }
           keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" > /dev/null \
             || { echo "::error::The keystore or KEYSTORE_PASSWORD is wrong. Paste both again from secrets.txt."; exit 1; }
