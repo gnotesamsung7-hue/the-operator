@@ -42,9 +42,11 @@ Source of truth for decisions. Update on every change.
 - Build 2 failed decoding KEYSTORE_BASE64 (base64: invalid input), most likely from extra text or line breaks pasted with the value. The workflow now strips a `KEYSTORE_BASE64=` prefix and whitespace, then checks the keystore and password with keytool, with a plain error message.
 - Build 1 failed in setup-android: its default package list asks for 'tools', which Google no longer serves. The workflow now lists the packages it needs.
 
+- The saved KEYSTORE_BASE64 secret is 5735 characters: its last "=" was lost when copying. The workflow now restores missing "=" padding before decoding; keytool still checks the keystore is genuine. Build 5 (Dec 18) was the first green build.
+
 ## Version history
 - 1.0.0 (Dec 17): first version.
 - 1.1.0 (Dec 18): Look up, Trim, Patch moods for looking up, downloading and PC updating. Needs PC 1.2.
 
 ## Not tested yet
-- The APK build (until Actions goes green), a real phone, camera QR scan inside the app, Save to phone via DownloadManager, Windows firewall prompt, real YouTube links.
+- A real phone, camera QR scan inside the app, Save to phone via DownloadManager, Windows firewall prompt, real YouTube links.
